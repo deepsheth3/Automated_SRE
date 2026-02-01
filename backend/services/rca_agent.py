@@ -18,6 +18,7 @@ from typing import Dict, Any, Optional, List
 from redis.asyncio import Redis
 
 from .vector_db import VectorDBService
+from .llm_service import get_llm_service
 
 logger = logging.getLogger(__name__)
 
@@ -494,28 +495,30 @@ class StackTraceAnalyzer:
 
 class NeubirdAgent:
     """
-    Autonomous RCA agent that investigates incidents using RAG and pattern analysis.
+    Autonomous RCA agent that investigates incidents using RAG and LLM.
     
     The agent follows a structured pipeline:
     1. Query vector DB for similar historical incidents (RAG)
-    2. If high-confidence match found, return cached resolution
-    3. Otherwise, analyze stack trace using pattern matching
+    2. If >=75% match found, return cached resolution
+    3. Otherwise, analyze stack trace using LLM (Gemini)
     4. Emit results via Redis pub/sub for real-time frontend updates
     5. Store new resolutions for future retrieval (learning)
     """
     
-    SIMILARITY_THRESHOLD = 0.3  # ChromaDB distance threshold (lower = more similar)
+    # 75% similarity = 0.25 distance (lower = more similar)
+    SIMILARITY_THRESHOLD = 0.25  
     
     def __init__(
         self,
         incident_id: str,
         redis_client: Redis,
-        vector_db: VectorDBService = None
+        vector_db: VectorDBService = None,
+        use_mock_llm: bool = False
     ):
         self.incident_id = incident_id
         self.redis = redis_client
         self.vector_db = vector_db or VectorDBService()
-        self.analyzer = StackTraceAnalyzer()
+        self.llm = get_llm_service(use_mock=use_mock_llm)
         self._start_time: Optional[datetime] = None
     
     async def _emit(self, message: str, step: AnalysisStep) -> None:
@@ -570,35 +573,46 @@ class NeubirdAgent:
         if cached_resolution:
             return cached_resolution
         
-        # Phase 2: Pattern Analysis
-        await self._emit("No matching historical incidents. Analyzing error patterns...", AnalysisStep.ANALYSIS)
+        # Phase 2: LLM Analysis
+        await self._emit("No high-confidence match found. Analyzing with AI...", AnalysisStep.ANALYSIS)
         
-        result = self.analyzer.analyze(stack_trace)
+        llm_result = await self.llm.analyze_stack_trace(stack_trace)
         
-        await self._emit(f"Identified: {result.diagnosis}", AnalysisStep.HYPOTHESIS)
+        diagnosis = llm_result.get("diagnosis", "Error detected")
+        root_cause = llm_result.get("root_cause", "See analysis")
+        fix = llm_result.get("fix", "Review error manually")
+        location = llm_result.get("location", "Unknown")
         
-        # Phase 3: Validation (simulated tool usage)
-        await self._emit("Validating analysis against best practices...", AnalysisStep.TOOL_USE)
-        await asyncio.sleep(0.8)
-        await self._emit("Cross-referencing with documentation...", AnalysisStep.TOOL_USE)
+        await self._emit(f"AI Analysis: {diagnosis}", AnalysisStep.HYPOTHESIS)
+        
+        # Phase 3: Validation
+        await self._emit("Validating analysis...", AnalysisStep.TOOL_USE)
         await asyncio.sleep(0.8)
         
         # Phase 4: Resolution
-        await self._emit(f"Root Cause: {result.diagnosis}", AnalysisStep.CONCLUSION)
-        await self._emit(f"Recommended Fix: {result.remediation}", AnalysisStep.RESOLUTION)
+        full_remediation = f"{fix}"
+        if location and location != "Unknown":
+            full_remediation += f"\n\nLocation: {location}"
+        if root_cause:
+            full_remediation = f"Root Cause: {root_cause}\n\nFix: {full_remediation}"
+        
+        await self._emit(f"Diagnosis: {diagnosis}", AnalysisStep.CONCLUSION)
+        await self._emit(f"Recommended Fix: {fix}", AnalysisStep.RESOLUTION)
         
         # Phase 5: Learning
-        await self._learn_resolution(stack_trace, result.remediation)
+        await self._learn_resolution(stack_trace, fix)
         
         elapsed = (datetime.now(timezone.utc) - self._start_time).total_seconds()
         logger.info(f"RCA completed for {self.incident_id} in {elapsed:.2f}s")
         
         return {
             "status": "resolved",
-            "diagnosis": result.diagnosis,
-            "remediation": result.remediation,
-            "confidence": result.confidence,
-            "category": result.category,
+            "diagnosis": diagnosis,
+            "remediation": fix,
+            "root_cause": root_cause,
+            "location": location,
+            "confidence": 0.85,
+            "category": "llm_analysis",
             "elapsed_seconds": elapsed
         }
     

@@ -11,3 +11,4 @@ requests
 tenacity
 sse-starlette
 numpy<2.0
+google-generativeai

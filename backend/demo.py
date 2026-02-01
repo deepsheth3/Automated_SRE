@@ -13,13 +13,17 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Dict, List, Any
 
+from dotenv import load_dotenv
+load_dotenv()  # Load .env file BEFORE other imports
+
 import chromadb
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
 
-from services.rca_agent import NeubirdAgent, StackTraceAnalyzer
+from services.rca_agent import NeubirdAgent
+from services.llm_service import get_llm_service
 from services.vector_db import VectorDBService
 
 # Configure logging
@@ -84,12 +88,12 @@ class DemoNeubirdAgent(NeubirdAgent):
     Bypasses network-dependent initialization.
     """
     
-    def __init__(self, incident_id: str, redis_client: MockRedisClient):
+    def __init__(self, incident_id: str, redis_client: MockRedisClient, use_mock_llm: bool = False):
         # Manual initialization to avoid VectorDBService network calls
         self.incident_id = incident_id
         self.redis = redis_client
         self.vector_db = EphemeralVectorDBService()
-        self.analyzer = StackTraceAnalyzer()
+        self.llm = get_llm_service(use_mock=use_mock_llm)
         self._start_time = None
 
 
