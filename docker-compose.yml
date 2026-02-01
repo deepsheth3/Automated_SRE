@@ -1,0 +1,63 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: neubird_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-neubird_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neubird_password}
+      POSTGRES_DB: ${POSTGRES_DB:-neubird_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - neubird_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: neubird_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - neubird_net
+
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: neubird_chroma
+    restart: always
+    environment:
+      - IS_PERSISTENT=TRUE
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    networks:
+      - neubird_net
+
+  # Backend and Frontend services will be uncommented once scaffolded
+  # backend:
+  #   build: ./backend
+  #   env_file: .env
+  #   ports:
+  #     - "8000:8000"
+  #   depends_on:
+  #     - postgres
+  #     - redis
+  #     - chromadb
+  #   networks:
+  #     - neubird_net
+
+volumes:
+  postgres_data:
+  redis_data:
+  chroma_data:
+
+networks:
+  neubird_net:
+    driver: bridge

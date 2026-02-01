@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+redis
+chromadb
+openai
+python-dotenv
+asyncpg
+sqlalchemy
+pydantic-settings
+requests
+tenacity
+sse-starlette
+numpy<2.0
